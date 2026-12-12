@@ -29,7 +29,10 @@ import javax.net.ssl.TrustManagerFactory;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
+import org.opensearch.OpenSearchSecurityException;
 import org.opensearch.security.ssl.config.Certificate;
+import org.opensearch.security.ssl.config.NamedGroupsConfiguration;
+import org.opensearch.security.ssl.config.SslParameters;
 import org.opensearch.transport.NettyAllocator;
 
 import io.netty.handler.ssl.JdkSslContext;
@@ -53,18 +56,58 @@ public class SslContextHandler {
     // Readers retain an immutable snapshot while a reload publishes its replacement.
     private volatile List<Certificate> loadedCertificates;
 
+    // The layer's enabled_groups as checked against its own SSL context; empty keeps the provider default.
+    private final List<String> namedGroups;
+
     public SslContextHandler(final SslConfiguration sslConfiguration) {
         this(sslConfiguration, false);
     }
 
     public SslContextHandler(final SslConfiguration sslConfiguration, final boolean client) {
-        setContext(client ? sslConfiguration.buildClientSslContext(true) : sslConfiguration.buildServerSslContext(true));
         this.sslConfiguration = sslConfiguration;
+        setContext(client ? sslConfiguration.buildClientSslContext(true) : sslConfiguration.buildServerSslContext(true));
         this.loadedCertificates = List.copyOf(sslConfiguration.certificates());
+        this.namedGroups = resolveNamedGroups();
+    }
+
+    private List<String> resolveNamedGroups() {
+        final SslParameters sslParameters = sslConfiguration.sslParameters();
+        final NamedGroupsConfiguration configuration = sslParameters.namedGroups();
+        if (!configuration.isSet()) {
+            return List.of();
+        }
+        if (!(sslContext instanceof JdkSslContext)) {
+            throw new OpenSearchSecurityException(
+                configuration.settingKey() + " requires the JDK SSL provider, but the layer uses " + sslContext.getClass().getName()
+            );
+        }
+        // Probe the context the layer's engines come from, so the answer is for its provider, protocols and cipher suites.
+        return configuration.resolve(
+            ((JdkSslContext) sslContext).context(),
+            sslParameters.allowedProtocols(),
+            sslParameters.allowedCiphers()
+        );
+    }
+
+    /**
+     * The TLS named groups set on the layer's engines, or an empty list when {@code enabled_groups} is not set and the
+     * engines keep the provider default.
+     */
+    public List<String> namedGroups() {
+        return namedGroups;
+    }
+
+    /** The named groups the layer's engines offer: {@link #namedGroups()}, or the provider default of the layer's context. */
+    public List<String> effectiveNamedGroups() {
+        if (!namedGroups.isEmpty()) {
+            return namedGroups;
+        }
+        final String[] providerDefault = createSSLEngine().getSSLParameters().getNamedGroups();
+        return providerDefault == null ? List.of() : List.of(providerDefault);
     }
 
     public SSLEngine createSSLEngine() {
-        return sslContext.newEngine(NettyAllocator.getAllocator());
+        return applyNamedGroups(sslContext.newEngine(NettyAllocator.getAllocator()));
     }
 
     /**
@@ -89,7 +132,16 @@ public class SslContextHandler {
             }
             sslEngine.setSSLParameters(sslParams);
         }
-        return sslEngine;
+        return applyNamedGroups(sslEngine);
+    }
+
+    /**
+     * Sets the layer's {@code enabled_groups} on the engine. It reads the engine's parameters and writes them back with
+     * the groups, so the protocols, cipher suites and ALPN settings already on the engine stay as they are. Without
+     * {@code enabled_groups} the engine is left unchanged.
+     */
+    private SSLEngine applyNamedGroups(final SSLEngine engine) {
+        return NamedGroupsSSLContext.applyNamedGroups(engine, namedGroups);
     }
 
     public SslConfiguration sslConfiguration() {
@@ -105,7 +157,9 @@ public class SslContextHandler {
      */
     public SSLContext tryFetchSSLContext() {
         if (sslContext instanceof JdkSslContext) {
-            return ((JdkSslContext) sslContext).context();
+            final SSLContext context = ((JdkSslContext) sslContext).context();
+            // Consumers such as auxiliary transports create their engines from this context, so it applies the groups.
+            return namedGroups.isEmpty() ? context : new NamedGroupsSSLContext(context, namedGroups);
         }
         return null;
     }

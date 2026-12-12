@@ -44,8 +44,10 @@ import io.netty.handler.ssl.JdkSslContext;
 import io.netty.handler.ssl.SslContext;
 
 import static org.hamcrest.MatcherAssert.assertThat;
+import static org.hamcrest.Matchers.containsString;
 import static org.opensearch.security.ssl.CertificatesUtils.privateKeyToPemObject;
 import static org.opensearch.security.ssl.CertificatesUtils.writePemContent;
+import static org.opensearch.security.ssl.util.SSLConfigConstants.HTTP_TYPE_SECURITY;
 import static org.opensearch.security.ssl.util.SSLConfigConstants.SECURITY_SSL_AUX_CLIENTAUTH_MODE;
 import static org.opensearch.security.ssl.util.SSLConfigConstants.SECURITY_SSL_AUX_KEYSTORE_FILEPATH;
 import static org.opensearch.security.ssl.util.SSLConfigConstants.SECURITY_SSL_AUX_PEMCERT_FILEPATH;
@@ -820,5 +822,68 @@ public class SslSettingsManagerTest extends RandomizedTest {
                 .orElse(false)
 
         );
+    }
+
+    @Test
+    public void namedGroupsAreAppliedWithTheDefaultTransports() {
+        final var settings = cipherSettings(CertType.TRANSPORT).putList(SSL_HTTP_PREFIX + "enabled_groups", "secp384r1", "x25519")
+            .putList(SSL_TRANSPORT_PREFIX + "enabled_groups", "secp256r1")
+            .put("http.type", HTTP_TYPE_SECURITY)
+            .build();
+        final var manager = new SslSettingsManager(TestEnvironment.newEnvironment(settings));
+        assertEquals(List.of("secp384r1", "x25519"), manager.sslContextHandler(CertType.HTTP).orElseThrow().namedGroups());
+        assertEquals(List.of("secp256r1"), manager.sslContextHandler(CertType.TRANSPORT).orElseThrow().namedGroups());
+        assertEquals(List.of("secp256r1"), manager.sslContextHandler(CertType.TRANSPORT_CLIENT).orElseThrow().namedGroups());
+    }
+
+    @Test
+    public void namedGroupsFailStartupWithHttpTransportsThatBuildTheirOwnContext() {
+        for (String httpType : List.of("reactor-netty4", "reactor-netty4-secure")) {
+            final var settings = cipherSettings(CertType.HTTP).putList(SSL_HTTP_PREFIX + "enabled_groups", "x25519")
+                .put("http.type", httpType)
+                .build();
+            final var e = assertThrows(OpenSearchException.class, () -> new SslSettingsManager(TestEnvironment.newEnvironment(settings)));
+            assertThat(e.getMessage(), containsString("is not supported with http.type [" + httpType + "] yet"));
+        }
+    }
+
+    @Test
+    public void namedGroupsFailStartupWithHttp3() {
+        final var settings = cipherSettings(CertType.HTTP).putList(SSL_HTTP_PREFIX + "enabled_groups", "x25519")
+            .put("http.protocol.http3.enabled", true)
+            .build();
+        final var e = assertThrows(
+            OpenSearchException.class,
+            () -> new SslSettingsManager(TestEnvironment.newEnvironment(settings), () -> true)
+        );
+        assertThat(e.getMessage(), containsString("is not supported together with http.protocol.http3.enabled yet"));
+    }
+
+    @Test
+    public void namedGroupsAreAllowedWhenHttp3IsEnabledButUnavailable() {
+        // Without the native QUIC support no HTTP/3 transport is built, so the HTTP layer applies the groups.
+        final var settings = cipherSettings(CertType.HTTP).putList(SSL_HTTP_PREFIX + "enabled_groups", "x25519")
+            .put("http.protocol.http3.enabled", true)
+            .build();
+        final var manager = new SslSettingsManager(TestEnvironment.newEnvironment(settings), () -> false);
+        assertEquals(List.of("x25519"), manager.sslContextHandler(CertType.HTTP).orElseThrow().namedGroups());
+    }
+
+    @Test
+    public void namedGroupsFailStartupWithOtherTransportTypes() {
+        final var settings = cipherSettings(CertType.TRANSPORT).putList(SSL_TRANSPORT_PREFIX + "enabled_groups", "x25519")
+            .put("transport.type", "some-other-transport")
+            .build();
+        final var e = assertThrows(OpenSearchException.class, () -> new SslSettingsManager(TestEnvironment.newEnvironment(settings)));
+        assertThat(e.getMessage(), containsString("is not supported with transport.type [some-other-transport] yet"));
+    }
+
+    @Test
+    public void http3AndOtherTransportTypesAreUnaffectedWithoutNamedGroups() {
+        final var settings = cipherSettings(CertType.HTTP).put("http.protocol.http3.enabled", true)
+            .put("http.type", "reactor-netty4-secure")
+            .build();
+        final var manager = new SslSettingsManager(TestEnvironment.newEnvironment(settings));
+        assertEquals(List.of(), manager.sslContextHandler(CertType.HTTP).orElseThrow().namedGroups());
     }
 }

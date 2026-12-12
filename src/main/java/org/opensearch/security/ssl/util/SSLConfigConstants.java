@@ -51,6 +51,19 @@ public final class SSLConfigConstants {
         ? "BCFKS"
         : KeyStore.getDefaultType().toUpperCase(Locale.ROOT);
     public static final String SSL_PREFIX = "plugins.security.ssl.";
+    /**
+     * When true (the default), a layer whose enabled_groups contain no classical group is rejected at startup, so a
+     * post-quantum-only list cannot lock out peers and clients that lack post-quantum support.
+     */
+    public static final String SECURITY_SSL_ENFORCE_CLASSICAL_FALLBACK = SSL_PREFIX + "enforce_classical_fallback";
+    public static final boolean SECURITY_SSL_ENFORCE_CLASSICAL_FALLBACK_DEFAULT = true;
+
+    /** The {@code http.type} of the HTTP transport that the security plugin registers. */
+    public static final String HTTP_TYPE_SECURITY = "org.opensearch.security.http.SecurityHttpServerTransport";
+    /** The {@code http.type} of the HTTP transport that the security plugin registers when only its SSL part is used. */
+    public static final String HTTP_TYPE_SECURITY_SSL = "org.opensearch.security.ssl.http.netty.SecuritySSLNettyHttpServerTransport";
+    /** The {@code transport.type} of the transport that the security plugin registers. */
+    public static final String TRANSPORT_TYPE_SECURITY_SSL = "org.opensearch.security.ssl.http.netty.SecuritySSLNettyTransport";
 
     public static final String KEYSTORE_TYPE = "keystore_type";
     public static final String KEYSTORE_ALIAS = "keystore_alias";
@@ -70,6 +83,7 @@ public final class SSLConfigConstants {
 
     public static final String ENABLED_PROTOCOLS = "enabled_protocols";
     public static final String ENABLED_CIPHERS = "enabled_ciphers";
+    public static final String ENABLED_GROUPS = "enabled_groups";
     public static final String PEM_KEY_PASSWORD = "pemkey_password";
 
     /**
@@ -84,6 +98,7 @@ public final class SSLConfigConstants {
     public static final String SECURITY_SSL_HTTP_ENABLED = SSL_HTTP_PREFIX + ENABLED;
     public static final String SECURITY_SSL_HTTP_ENABLED_CIPHERS = SSL_HTTP_PREFIX + ENABLED_CIPHERS;
     public static final String SECURITY_SSL_HTTP_ENABLED_PROTOCOLS = SSL_HTTP_PREFIX + ENABLED_PROTOCOLS;
+    public static final String SECURITY_SSL_HTTP_ENABLED_GROUPS = SSL_HTTP_PREFIX + ENABLED_GROUPS;
 
     // http keystore settings
     public static final String SECURITY_SSL_HTTP_KEYSTORE_TYPE = SSL_HTTP_PREFIX + KEYSTORE_TYPE;
@@ -151,6 +166,11 @@ public final class SSLConfigConstants {
         SSLConfigConstants.ENABLED_PROTOCOLS,
         key -> Setting.listSetting(key, Collections.emptyList(), Function.identity(), Setting.Property.NodeScope)
     );
+    public static final Setting.AffixSetting<List<String>> SECURITY_SSL_AUX_ENABLED_GROUPS = Setting.affixKeySetting(
+        SSLConfigConstants.SSL_AUX_PREFIX,
+        SSLConfigConstants.ENABLED_GROUPS,
+        key -> Setting.listSetting(key, Collections.emptyList(), Function.identity(), Setting.Property.NodeScope)
+    );
     public static final Setting.AffixSetting<String> SECURITY_SSL_AUX_KEYSTORE_FILEPATH = Setting.affixKeySetting(
         SSLConfigConstants.SSL_AUX_PREFIX,
         SSLConfigConstants.KEYSTORE_FILEPATH,
@@ -211,6 +231,7 @@ public final class SSLConfigConstants {
     public static final String SECURITY_SSL_TRANSPORT_ENABLED = SSL_TRANSPORT_PREFIX + ENABLED;
     public static final String SECURITY_SSL_TRANSPORT_ENABLED_CIPHERS = SSL_TRANSPORT_PREFIX + ENABLED_CIPHERS;
     public static final String SECURITY_SSL_TRANSPORT_ENABLED_PROTOCOLS = SSL_TRANSPORT_PREFIX + ENABLED_PROTOCOLS;
+    public static final String SECURITY_SSL_TRANSPORT_ENABLED_GROUPS = SSL_TRANSPORT_PREFIX + ENABLED_GROUPS;
 
     // transport keystore settings
     public static final String SECURITY_SSL_TRANSPORT_KEYSTORE_TYPE = SSL_TRANSPORT_PREFIX + KEYSTORE_TYPE;

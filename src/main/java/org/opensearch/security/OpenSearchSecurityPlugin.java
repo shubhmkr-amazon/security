@@ -285,6 +285,8 @@ import static org.opensearch.security.dlic.rest.api.RestApiAuthorizationEvaluato
 import static org.opensearch.security.privileges.dlsfls.FieldMasking.Config.BLAKE2B_LEGACY_DEFAULT;
 import static org.opensearch.security.resources.ResourceSharingIndexHandler.getSharingIndex;
 import static org.opensearch.security.setting.DeprecatedSettings.checkForDeprecatedSetting;
+import static org.opensearch.security.ssl.util.SSLConfigConstants.HTTP_TYPE_SECURITY;
+import static org.opensearch.security.ssl.util.SSLConfigConstants.TRANSPORT_TYPE_SECURITY_SSL;
 import static org.opensearch.security.support.ConfigConstants.OPENDISTRO_SECURITY_AUTHENTICATED_USER;
 import static org.opensearch.security.support.ConfigConstants.SECURITY_ALLOW_DEFAULT_INIT_SECURITYINDEX;
 import static org.opensearch.security.support.ConfigConstants.SECURITY_ALLOW_DEFAULT_INIT_USE_CLUSTER_STATE;
@@ -1400,7 +1402,7 @@ public final class OpenSearchSecurityPlugin extends OpenSearchSecuritySSLPlugin
 
         if (sslConfig.transportEnabled()) {
             transports.put(
-                "org.opensearch.security.ssl.http.netty.SecuritySSLNettyTransport",
+                TRANSPORT_TYPE_SECURITY_SSL,
                 () -> new SecureNetty4Transport(
                     migrateSettings(settings),
                     Version.CURRENT,
@@ -1475,7 +1477,7 @@ public final class OpenSearchSecurityPlugin extends OpenSearchSecuritySSLPlugin
 
                 if (Http3Utils.isHttp3Available() == true && SETTING_HTTP_HTTP3_ENABLED.get(settings).booleanValue() == true) {
                     return Collections.singletonMap(
-                        "org.opensearch.security.http.SecurityHttpServerTransport",
+                        HTTP_TYPE_SECURITY,
                         () -> new Netty4CompositeHttpServerTransport(
                             odshst,
                             new Netty4Http3ServerTransport(
@@ -1493,12 +1495,12 @@ public final class OpenSearchSecurityPlugin extends OpenSearchSecuritySSLPlugin
                         )
                     );
                 } else {
-                    return Collections.singletonMap("org.opensearch.security.http.SecurityHttpServerTransport", () -> odshst);
+                    return Collections.singletonMap(HTTP_TYPE_SECURITY, () -> odshst);
                 }
 
             } else if (!client) {
                 return Collections.singletonMap(
-                    "org.opensearch.security.http.SecurityHttpServerTransport",
+                    HTTP_TYPE_SECURITY,
                     () -> new NonSslHttpServerTransport(
                         migrateSettings(settings),
                         networkService,
@@ -1860,8 +1862,8 @@ public final class OpenSearchSecurityPlugin extends OpenSearchSecuritySSLPlugin
         builder.put(LegacyRolesClaimFormat.nodeAttributeSettings(settings));
 
         if (!sslConfig.isSslOnlyMode()) {
-            builder.put(NetworkModule.TRANSPORT_TYPE_KEY, "org.opensearch.security.ssl.http.netty.SecuritySSLNettyTransport");
-            builder.put(NetworkModule.HTTP_TYPE_KEY, "org.opensearch.security.http.SecurityHttpServerTransport");
+            builder.put(NetworkModule.TRANSPORT_TYPE_KEY, TRANSPORT_TYPE_SECURITY_SSL);
+            builder.put(NetworkModule.HTTP_TYPE_KEY, HTTP_TYPE_SECURITY);
         }
         return builder.build();
     }

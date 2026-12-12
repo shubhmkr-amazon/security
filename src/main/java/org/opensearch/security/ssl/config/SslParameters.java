@@ -34,8 +34,11 @@ import static org.opensearch.security.ssl.util.SSLConfigConstants.ALLOWED_SSL_CI
 import static org.opensearch.security.ssl.util.SSLConfigConstants.ALLOWED_SSL_PROTOCOLS;
 import static org.opensearch.security.ssl.util.SSLConfigConstants.CLIENT_AUTH_MODE;
 import static org.opensearch.security.ssl.util.SSLConfigConstants.ENABLED_CIPHERS;
+import static org.opensearch.security.ssl.util.SSLConfigConstants.ENABLED_GROUPS;
 import static org.opensearch.security.ssl.util.SSLConfigConstants.ENABLED_PROTOCOLS;
 import static org.opensearch.security.ssl.util.SSLConfigConstants.ENFORCE_CERT_RELOAD_DN_VERIFICATION;
+import static org.opensearch.security.ssl.util.SSLConfigConstants.SECURITY_SSL_ENFORCE_CLASSICAL_FALLBACK;
+import static org.opensearch.security.ssl.util.SSLConfigConstants.SECURITY_SSL_ENFORCE_CLASSICAL_FALLBACK_DEFAULT;
 import static org.opensearch.security.ssl.util.SSLConfigConstants.SECURITY_SSL_TRANSPORT_CLIENTAUTH_MODE_DEFAULT;
 
 public class SslParameters {
@@ -48,6 +51,8 @@ public class SslParameters {
 
     private final List<String> ciphers;
 
+    private final NamedGroupsConfiguration namedGroups;
+
     private final boolean validateCertDNsOnReload;
 
     private SslParameters(
@@ -55,11 +60,13 @@ public class SslParameters {
         final ClientAuth clientAuth,
         List<String> protocols,
         List<String> ciphers,
+        NamedGroupsConfiguration namedGroups,
         boolean validateCertDNsOnReload
     ) {
         this.provider = provider;
         this.ciphers = ciphers;
         this.protocols = protocols;
+        this.namedGroups = namedGroups;
         this.clientAuth = clientAuth;
         this.validateCertDNsOnReload = validateCertDNsOnReload;
     }
@@ -80,6 +87,14 @@ public class SslParameters {
         return protocols;
     }
 
+    /**
+     * The layer's {@code enabled_groups}: the TLS named groups (key exchange groups) to set on its engines. They are
+     * checked against the layer's own SSL context with {@link NamedGroupsConfiguration#resolve} once that is built.
+     */
+    public NamedGroupsConfiguration namedGroups() {
+        return namedGroups;
+    }
+
     public boolean shouldValidateNewCertDNs() {
         return validateCertDNsOnReload;
     }
@@ -89,12 +104,15 @@ public class SslParameters {
         if (this == o) return true;
         if (o == null || getClass() != o.getClass()) return false;
         SslParameters that = (SslParameters) o;
-        return provider == that.provider && Objects.equals(ciphers, that.ciphers) && Objects.equals(protocols, that.protocols);
+        return provider == that.provider
+            && Objects.equals(ciphers, that.ciphers)
+            && Objects.equals(protocols, that.protocols)
+            && Objects.equals(namedGroups, that.namedGroups);
     }
 
     @Override
     public int hashCode() {
-        return Objects.hash(provider, ciphers, protocols);
+        return Objects.hash(provider, ciphers, protocols, namedGroups);
     }
 
     public static Loader loader(final CertType certType, final Settings settings) {
@@ -106,10 +124,15 @@ public class SslParameters {
 
         private final CertType certType;
         private final Settings sslConfigSettings;
+        private final boolean enforceClassicalFallback;
 
         public Loader(final CertType certType, final Settings settings) {
             this.certType = certType;
             this.sslConfigSettings = settings.getByPrefix(certType.sslSettingPrefix());
+            this.enforceClassicalFallback = settings.getAsBoolean(
+                SECURITY_SSL_ENFORCE_CLASSICAL_FALLBACK,
+                SECURITY_SSL_ENFORCE_CLASSICAL_FALLBACK_DEFAULT
+            );
         }
 
         private SslProvider provider() {
@@ -161,20 +184,26 @@ public class SslParameters {
             }
 
             final var provider = provider();
-            final var sslParameters = new SslParameters(
-                provider,
-                clientAuth,
-                protocols(sslConfigSettings),
-                ciphers(sslConfigSettings),
-                validateCertDNsOnReload(sslConfigSettings)
-            );
-            if (sslParameters.allowedProtocols().isEmpty()) {
+            final var protocols = protocols(sslConfigSettings);
+            if (protocols.isEmpty()) {
                 throw new OpenSearchSecurityException("No ssl protocols for " + certType.id() + " layer");
             }
-            if (sslParameters.allowedCiphers().isEmpty()) {
+            final var ciphers = ciphers(sslConfigSettings);
+            if (ciphers.isEmpty()) {
                 throw new OpenSearchSecurityException("No valid cipher suites for " + certType.id() + " layer");
             }
-            return sslParameters;
+            return new SslParameters(
+                provider,
+                clientAuth,
+                protocols,
+                ciphers,
+                NamedGroupsConfiguration.parse(
+                    certType.sslSettingPrefix() + ENABLED_GROUPS,
+                    sslConfigSettings.getAsList(ENABLED_GROUPS, List.of()),
+                    enforceClassicalFallback
+                ),
+                validateCertDNsOnReload(sslConfigSettings)
+            );
         }
     }
 }

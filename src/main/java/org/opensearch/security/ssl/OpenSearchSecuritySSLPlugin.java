@@ -95,9 +95,11 @@ import io.netty.util.internal.PlatformDependent;
 import tools.jackson.databind.InjectableValues;
 
 import static org.opensearch.common.network.NetworkModule.TRANSPORT_SSL_ENFORCE_HOSTNAME_VERIFICATION_KEY;
+import static org.opensearch.security.ssl.util.SSLConfigConstants.HTTP_TYPE_SECURITY_SSL;
 import static org.opensearch.security.ssl.util.SSLConfigConstants.SECURITY_SSL_AUX_CLIENTAUTH_MODE;
 import static org.opensearch.security.ssl.util.SSLConfigConstants.SECURITY_SSL_AUX_ENABLED;
 import static org.opensearch.security.ssl.util.SSLConfigConstants.SECURITY_SSL_AUX_ENABLED_CIPHERS;
+import static org.opensearch.security.ssl.util.SSLConfigConstants.SECURITY_SSL_AUX_ENABLED_GROUPS;
 import static org.opensearch.security.ssl.util.SSLConfigConstants.SECURITY_SSL_AUX_ENABLED_PROTOCOLS;
 import static org.opensearch.security.ssl.util.SSLConfigConstants.SECURITY_SSL_AUX_KEYSTORE_FILEPATH;
 import static org.opensearch.security.ssl.util.SSLConfigConstants.SECURITY_SSL_AUX_PEMCERT_FILEPATH;
@@ -106,6 +108,7 @@ import static org.opensearch.security.ssl.util.SSLConfigConstants.SECURITY_SSL_A
 import static org.opensearch.security.ssl.util.SSLConfigConstants.SECURITY_SSL_AUX_PEMTRUSTEDCAS_FILEPATH;
 import static org.opensearch.security.ssl.util.SSLConfigConstants.SECURITY_SSL_AUX_TRUSTSTORE_FILEPATH;
 import static org.opensearch.security.ssl.util.SSLConfigConstants.SECURITY_SSL_TRANSPORT_ENFORCE_HOSTNAME_VERIFICATION_KEY;
+import static org.opensearch.security.ssl.util.SSLConfigConstants.TRANSPORT_TYPE_SECURITY_SSL;
 
 //For ES5 this class has only effect when SSL only plugin is installed
 public class OpenSearchSecuritySSLPlugin extends Plugin implements SystemIndexPlugin, NetworkPlugin {
@@ -255,7 +258,7 @@ public class OpenSearchSecuritySSLPlugin extends Plugin implements SystemIndexPl
                 tracer
             );
 
-            return Collections.singletonMap("org.opensearch.security.ssl.http.netty.SecuritySSLNettyHttpServerTransport", () -> sgsnht);
+            return Collections.singletonMap(HTTP_TYPE_SECURITY_SSL, () -> sgsnht);
 
         }
         return Collections.emptyMap();
@@ -308,7 +311,7 @@ public class OpenSearchSecuritySSLPlugin extends Plugin implements SystemIndexPl
         Map<String, Supplier<Transport>> transports = new HashMap<String, Supplier<Transport>>();
         if (sslConfig.transportEnabled()) {
             transports.put(
-                "org.opensearch.security.ssl.http.netty.SecuritySSLNettyTransport",
+                TRANSPORT_TYPE_SECURITY_SSL,
                 () -> new SecureNetty4Transport(
                     migrateSettings(settings),
                     Version.CURRENT,
@@ -450,6 +453,30 @@ public class OpenSearchSecuritySSLPlugin extends Plugin implements SystemIndexPl
                 Property.NodeScope
             )
         );// not filtered here
+        settings.add(
+            Setting.listSetting(
+                SSLConfigConstants.SECURITY_SSL_HTTP_ENABLED_GROUPS,
+                Collections.emptyList(),
+                Function.identity(),
+                Property.NodeScope
+            )
+        );// not filtered here
+        settings.add(
+            Setting.listSetting(
+                SSLConfigConstants.SECURITY_SSL_TRANSPORT_ENABLED_GROUPS,
+                Collections.emptyList(),
+                Function.identity(),
+                Property.NodeScope
+            )
+        );// not filtered here
+        settings.add(
+            Setting.boolSetting(
+                SSLConfigConstants.SECURITY_SSL_ENFORCE_CLASSICAL_FALLBACK,
+                SSLConfigConstants.SECURITY_SSL_ENFORCE_CLASSICAL_FALLBACK_DEFAULT,
+                Property.NodeScope,
+                Property.Filtered
+            )
+        );
         settings.add(
             Setting.simpleString(SSLConfigConstants.SECURITY_SSL_CLIENT_EXTERNAL_CONTEXT_ID, Property.NodeScope, Property.Filtered)
         );
@@ -625,6 +652,7 @@ public class OpenSearchSecuritySSLPlugin extends Plugin implements SystemIndexPl
                 SECURITY_SSL_AUX_ENABLED,
                 SECURITY_SSL_AUX_ENABLED_CIPHERS,
                 SECURITY_SSL_AUX_ENABLED_PROTOCOLS,
+                SECURITY_SSL_AUX_ENABLED_GROUPS,
                 SECURITY_SSL_AUX_KEYSTORE_FILEPATH,
                 SECURITY_SSL_AUX_PEMKEY_FILEPATH,
                 SECURITY_SSL_AUX_PEMKEY_PASSWORD,
@@ -651,11 +679,11 @@ public class OpenSearchSecuritySSLPlugin extends Plugin implements SystemIndexPl
                 );
             }
 
-            builder.put(NetworkModule.HTTP_TYPE_KEY, "org.opensearch.security.ssl.http.netty.SecuritySSLNettyHttpServerTransport");
+            builder.put(NetworkModule.HTTP_TYPE_KEY, HTTP_TYPE_SECURITY_SSL);
         }
 
         if (sslConfig.transportEnabled()) {
-            builder.put(NetworkModule.TRANSPORT_TYPE_KEY, "org.opensearch.security.ssl.http.netty.SecuritySSLNettyTransport");
+            builder.put(NetworkModule.TRANSPORT_TYPE_KEY, TRANSPORT_TYPE_SECURITY_SSL);
         }
 
         return builder.build();

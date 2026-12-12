@@ -21,6 +21,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.function.BooleanSupplier;
 import java.util.stream.Collectors;
 import javax.crypto.Cipher;
 
@@ -30,25 +31,31 @@ import org.apache.logging.log4j.Logger;
 
 import org.opensearch.OpenSearchException;
 import org.opensearch.common.collect.Tuple;
+import org.opensearch.common.network.NetworkModule;
 import org.opensearch.common.settings.Setting;
 import org.opensearch.common.settings.Settings;
 import org.opensearch.env.Environment;
+import org.opensearch.http.netty4.http3.Http3Utils;
 import org.opensearch.security.ssl.config.CertType;
 import org.opensearch.security.ssl.config.KeyStoreConfiguration;
 import org.opensearch.security.ssl.config.SslCertificatesLoader;
 import org.opensearch.security.ssl.config.SslParameters;
 import org.opensearch.security.ssl.config.TrustStoreConfiguration;
 import org.opensearch.security.support.PemKeyReader;
+import org.opensearch.transport.Netty4ModulePlugin;
 import org.opensearch.watcher.FileChangesListener;
 import org.opensearch.watcher.FileWatcher;
 import org.opensearch.watcher.ResourceWatcherService;
 
 import io.netty.handler.ssl.ClientAuth;
 
+import static org.opensearch.http.HttpTransportSettings.SETTING_HTTP_HTTP3_ENABLED;
 import static org.opensearch.security.ssl.config.CertType.CERT_TYPE_REGISTRY;
 import static org.opensearch.security.ssl.util.SSLConfigConstants.CLIENT_AUTH_MODE;
 import static org.opensearch.security.ssl.util.SSLConfigConstants.ENABLED;
 import static org.opensearch.security.ssl.util.SSLConfigConstants.EXTENDED_KEY_USAGE_ENABLED;
+import static org.opensearch.security.ssl.util.SSLConfigConstants.HTTP_TYPE_SECURITY;
+import static org.opensearch.security.ssl.util.SSLConfigConstants.HTTP_TYPE_SECURITY_SSL;
 import static org.opensearch.security.ssl.util.SSLConfigConstants.KEYSTORE_ALIAS;
 import static org.opensearch.security.ssl.util.SSLConfigConstants.KEYSTORE_FILEPATH;
 import static org.opensearch.security.ssl.util.SSLConfigConstants.KEYSTORE_TYPE;
@@ -76,6 +83,7 @@ import static org.opensearch.security.ssl.util.SSLConfigConstants.SECURITY_SSL_T
 import static org.opensearch.security.ssl.util.SSLConfigConstants.SSL_AUX_PREFIX;
 import static org.opensearch.security.ssl.util.SSLConfigConstants.SSL_TRANSPORT_CLIENT_EXTENDED_PREFIX;
 import static org.opensearch.security.ssl.util.SSLConfigConstants.SSL_TRANSPORT_SERVER_EXTENDED_PREFIX;
+import static org.opensearch.security.ssl.util.SSLConfigConstants.TRANSPORT_TYPE_SECURITY_SSL;
 import static org.opensearch.security.ssl.util.SSLConfigConstants.TRUSTSTORE_ALIAS;
 import static org.opensearch.security.ssl.util.SSLConfigConstants.TRUSTSTORE_FILEPATH;
 import static org.opensearch.security.ssl.util.SSLConfigConstants.TRUSTSTORE_TYPE;
@@ -85,11 +93,31 @@ public class SslSettingsManager {
 
     private final static Logger LOGGER = LogManager.getLogger(SslSettingsManager.class);
 
+    // HTTP and transport types whose TLS engines come from this plugin's SslContextHandler, so they apply enabled_groups.
+    // When the type is not set, the security plugin sets one of its own.
+    static final Set<String> SECURE_HTTP_TYPES_APPLYING_NAMED_GROUPS = Set.of(
+        HTTP_TYPE_SECURITY,
+        HTTP_TYPE_SECURITY_SSL,
+        Netty4ModulePlugin.NETTY_SECURE_HTTP_TRANSPORT_NAME
+    );
+    static final Set<String> SECURE_TRANSPORT_TYPES_APPLYING_NAMED_GROUPS = Set.of(
+        TRANSPORT_TYPE_SECURITY_SSL,
+        Netty4ModulePlugin.NETTY_SECURE_TRANSPORT_NAME
+    );
+
     private final Map<CertType, SslContextHandler> sslSettingsContexts;
 
     private final List<Runnable> transportReloadListeners = new CopyOnWriteArrayList<>();
 
+    // Whether the HTTP/3 transport can run here; the plugins build it only when this is true and HTTP/3 is enabled.
+    private final BooleanSupplier http3Available;
+
     public SslSettingsManager(final Environment environment) {
+        this(environment, Http3Utils::isHttp3Available);
+    }
+
+    SslSettingsManager(final Environment environment, final BooleanSupplier http3Available) {
+        this.http3Available = http3Available;
         this.sslSettingsContexts = buildSslContexts(environment);
     }
 
@@ -137,7 +165,17 @@ public class SslSettingsManager {
                     () -> LOGGER.warn("SSL Configuration for {} Layer hasn't been set", cert.id())
                 );
         });
-        return contexts.build();
+        final Map<CertType, SslContextHandler> built = contexts.build();
+        built.forEach((certType, handler) -> {
+            final var groups = handler.effectiveNamedGroups();
+            LOGGER.info(
+                "Enabled TLS groups for {} layer : {}{}",
+                certType.id(),
+                groups,
+                handler.namedGroups().isEmpty() ? " (provider default)" : ""
+            );
+        });
+        return built;
     }
 
     public synchronized void reloadSslContext(final CertType certType) {
@@ -205,6 +243,23 @@ public class SslSettingsManager {
         if (httpEnabled && !clientNode(settings)) {
             validateSettings(CertType.HTTP, settings, SECURITY_SSL_HTTP_ENABLED_DEFAULT);
             final var httpSslParameters = SslParameters.loader(CertType.HTTP, settings).load();
+            if (httpSslParameters.namedGroups().isSet()) {
+                requireTransportThatAppliesNamedGroups(
+                    httpSslParameters,
+                    settings,
+                    NetworkModule.HTTP_TYPE_KEY,
+                    SECURE_HTTP_TYPES_APPLYING_NAMED_GROUPS
+                );
+                // The same condition under which the security plugin and Netty4ModulePlugin add the HTTP/3 transport.
+                if (http3Available.getAsBoolean() && SETTING_HTTP_HTTP3_ENABLED.get(settings)) {
+                    throw new OpenSearchException(
+                        httpSslParameters.namedGroups().settingKey()
+                            + " is not supported together with "
+                            + SETTING_HTTP_HTTP3_ENABLED.getKey()
+                            + " yet: the HTTP/3 transport builds its own TLS context and would not apply the named groups"
+                    );
+                }
+            }
             final var httpTrustAndKeyStore = new SslCertificatesLoader(CertType.HTTP.sslSettingPrefix()).loadConfiguration(environment);
             configurationBuilder.put(
                 CertType.HTTP,
@@ -219,6 +274,14 @@ public class SslSettingsManager {
          */
         final Settings transportSettings = settings.getByPrefix(CertType.TRANSPORT.sslSettingPrefix());
         final SslParameters transportSslParameters = SslParameters.loader(CertType.TRANSPORT, settings).load();
+        if (transportSslParameters.namedGroups().isSet()) {
+            requireTransportThatAppliesNamedGroups(
+                transportSslParameters,
+                settings,
+                NetworkModule.TRANSPORT_TYPE_KEY,
+                SECURE_TRANSPORT_TYPES_APPLYING_NAMED_GROUPS
+            );
+        }
         if (transportSettings.getAsBoolean(ENABLED, SECURITY_SSL_TRANSPORT_ENABLED_DEFAULT)) {
             if (hasExtendedKeyUsageEnabled(transportSettings)) {
                 validateTransportSettings(transportSettings);
@@ -253,6 +316,33 @@ public class SslSettingsManager {
             LOGGER.info("Enabled TLS protocols for Transport layer : {}", transportSslParameters.allowedProtocols());
         }
         return configurationBuilder.build();
+    }
+
+    /**
+     * Fails startup when {@code enabled_groups} is set but the configured transport type is not one known to create its
+     * TLS engines through this plugin. Transports such as reactor-netty4 build their own TLS context from the secure
+     * settings parameters, which carry protocols and cipher suites but no named groups, so they would silently ignore
+     * the setting.
+     */
+    private static void requireTransportThatAppliesNamedGroups(
+        final SslParameters sslParameters,
+        final Settings settings,
+        final String typeKey,
+        final Set<String> supportedTypes
+    ) {
+        final String type = settings.get(typeKey);
+        if (type != null && !supportedTypes.contains(type)) {
+            throw new OpenSearchException(
+                sslParameters.namedGroups().settingKey()
+                    + " is not supported with "
+                    + typeKey
+                    + " ["
+                    + type
+                    + "] yet: that transport is not known to create its TLS engines through the security plugin, and"
+                    + " transports such as reactor-netty4 build their own TLS context without the named groups. Supported: "
+                    + supportedTypes
+            );
+        }
     }
 
     public void addSslConfigurationsChangeListener(final ResourceWatcherService resourceWatcherService) {
