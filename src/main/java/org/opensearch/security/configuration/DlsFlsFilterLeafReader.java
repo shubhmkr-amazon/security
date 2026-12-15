@@ -670,6 +670,12 @@ class DlsFlsFilterLeafReader extends SequentialStoredFieldsLeafReader {
                 }
 
                 @Override
+                public int lookupTerm(BytesRef key) throws IOException {
+                    // Raw values must not be resolvable for a masked field; report "not found" (insertion point 0).
+                    return -1;
+                }
+
+                @Override
                 public int getValueCount() {
                     return originalDocValues.getValueCount();
                 }
@@ -721,6 +727,12 @@ class DlsFlsFilterLeafReader extends SequentialStoredFieldsLeafReader {
                 @Override
                 public BytesRef lookupOrd(long ord) throws IOException {
                     return fmRuleField.apply(originalDocValues.lookupOrd(ord));
+                }
+
+                @Override
+                public long lookupTerm(BytesRef key) throws IOException {
+                    // Raw values must not be resolvable for a masked field; report "not found" (insertion point 0).
+                    return -1;
                 }
             };
         }
@@ -907,19 +919,21 @@ class DlsFlsFilterLeafReader extends SequentialStoredFieldsLeafReader {
             return delegate.attributes();
         }
 
+        // Value-based seeks compare the caller's term against raw (unmasked) terms while term() returns masked
+        // values, so they must report "not found". Ordinal and TermState seeks are kept.
         @Override
         public boolean seekExact(BytesRef text) throws IOException {
-            return delegate.seekExact(text);
+            return false;
         }
 
         @Override
         public IOBooleanSupplier prepareSeekExact(BytesRef bytesRef) throws IOException {
-            return delegate.prepareSeekExact(bytesRef);
+            return null;
         }
 
         @Override
         public SeekStatus seekCeil(BytesRef text) throws IOException {
-            return delegate.seekCeil(text);
+            return SeekStatus.END;
         }
 
         @Override
