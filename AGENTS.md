@@ -57,6 +57,7 @@ src/
 spi/                # Security Plugin Interface — public extension points for other plugins
 libs/
   opensaml/         # Vendored/shaded OpenSAML library
+  bouncycastle/     # Non-FIPS BouncyCastle relocated to org.opensearch.security.shaded.bouncycastle (ML-DSA TLS)
 sample-resource-plugin/  # Example plugin using the resource-sharing SPI
 config/             # Default demo configuration (certs, roles, users, mappings)
 docs/               # Contributor guides (developer guide, architecture, triaging, resource sharing)

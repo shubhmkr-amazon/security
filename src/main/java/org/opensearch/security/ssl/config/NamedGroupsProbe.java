@@ -18,6 +18,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.Consumer;
 import java.util.stream.Collectors;
 import javax.net.ssl.SSLContext;
 import javax.net.ssl.SSLEngine;
@@ -56,12 +57,34 @@ public final class NamedGroupsProbe {
         final List<String> protocols,
         final List<String> cipherSuites
     ) throws SSLException {
+        final ByteBuffer clientHello = clientHello(
+            context,
+            protocols,
+            cipherSuites,
+            parameters -> parameters.setNamedGroups(groups.stream().map(TlsNamedGroup::jsseName).toArray(String[]::new))
+        );
+        final Set<Integer> offered = offeredGroupCodePoints(clientHello).orElseThrow(
+            () -> new IllegalStateException("the ClientHello produced by the JSSE provider could not be read")
+        );
+        return usableGroups(groups, offered);
+    }
+
+    /**
+     * Produces the first TLS record of a client engine of {@code context} with the given protocols and cipher suites, after
+     * {@code configure} changed its parameters: the ClientHello.
+     */
+    static ByteBuffer clientHello(
+        final SSLContext context,
+        final List<String> protocols,
+        final List<String> cipherSuites,
+        final Consumer<SSLParameters> configure
+    ) throws SSLException {
         final SSLEngine engine = context.createSSLEngine();
         engine.setUseClientMode(true);
         final SSLParameters parameters = engine.getSSLParameters();
         parameters.setProtocols(protocols.toArray(new String[0]));
         parameters.setCipherSuites(cipherSuites.toArray(new String[0]));
-        parameters.setNamedGroups(groups.stream().map(TlsNamedGroup::jsseName).toArray(String[]::new));
+        configure.accept(parameters);
         engine.setSSLParameters(parameters);
         final ByteBuffer clientHello = ByteBuffer.allocate(engine.getSession().getPacketBufferSize());
         try {
@@ -70,10 +93,7 @@ public final class NamedGroupsProbe {
             engine.closeOutbound();
         }
         clientHello.flip();
-        final Set<Integer> offered = offeredGroupCodePoints(clientHello).orElseThrow(
-            () -> new IllegalStateException("the ClientHello produced by the JSSE provider could not be read")
-        );
-        return usableGroups(groups, offered);
+        return clientHello;
     }
 
     /**
@@ -105,6 +125,15 @@ public final class NamedGroupsProbe {
      * method can read.
      */
     static Optional<Set<Integer>> offeredGroupCodePoints(final ByteBuffer record) {
+        return offeredCodePoints(record, EXTENSION_SUPPORTED_GROUPS);
+    }
+
+    /**
+     * Reads the code points of a ClientHello extension that holds a list of 16-bit code points, such as supported_groups
+     * or signature_algorithms. An empty set means the ClientHello does not carry the extension; an empty optional means
+     * the record is not a ClientHello this method can read.
+     */
+    static Optional<Set<Integer>> offeredCodePoints(final ByteBuffer record, final int extensionType) {
         try {
             if (unsigned8(record) != TLS_RECORD_HANDSHAKE) {
                 return Optional.empty();
@@ -124,16 +153,16 @@ public final class NamedGroupsProbe {
             while (record.position() < extensionsEnd) {
                 final int type = unsigned16(record);
                 final int length = unsigned16(record);
-                if (type != EXTENSION_SUPPORTED_GROUPS) {
+                if (type != extensionType) {
                     skip(record, length);
                     continue;
                 }
                 final int listLength = unsigned16(record);
-                final Set<Integer> groups = new LinkedHashSet<>();
+                final Set<Integer> codePoints = new LinkedHashSet<>();
                 for (int i = 0; i < listLength / 2; i++) {
-                    groups.add(unsigned16(record));
+                    codePoints.add(unsigned16(record));
                 }
-                return Optional.of(groups);
+                return Optional.of(codePoints);
             }
             return Optional.of(Set.of());
         } catch (final BufferUnderflowException | IllegalArgumentException e) {

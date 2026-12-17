@@ -13,12 +13,14 @@ package org.opensearch.security.ssl.config;
 
 import java.io.File;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.GeneralSecurityException;
 import java.security.InvalidAlgorithmParameterException;
 import java.security.Key;
 import java.security.KeyException;
+import java.security.KeyFactory;
 import java.security.KeyStore;
 import java.security.KeyStoreException;
 import java.security.NoSuchAlgorithmException;
@@ -26,7 +28,9 @@ import java.security.PrivateKey;
 import java.security.cert.CertificateException;
 import java.security.cert.X509Certificate;
 import java.security.spec.InvalidKeySpecException;
+import java.security.spec.PKCS8EncodedKeySpec;
 import java.util.Arrays;
+import java.util.Base64;
 import java.util.Collections;
 import java.util.List;
 import java.util.Set;
@@ -422,11 +426,53 @@ public final class KeyStoreUtils {
         try {
             final var certificateChain = x509Certificates(certificateChainPath);
             final var keyStore = newKeyStore();
-            final var key = SecuritySslContext.toPrivateKey(keyPath.toFile(), keyPassword != null ? new String(keyPassword) : null);
+            final var key = toPrivateKey(keyPath, keyPassword);
             keyStore.setKeyEntry("key", key, keyPassword, certificateChain);
             return keyStore;
         } catch (Exception e) {
             throw new OpenSearchException("Failed read key from " + keyPath, e);
+        }
+    }
+
+    private static PrivateKey toPrivateKey(final Path keyPath, final char[] keyPassword) throws GeneralSecurityException, IOException {
+        try {
+            return SecuritySslContext.toPrivateKey(keyPath.toFile(), keyPassword != null ? new String(keyPassword) : null);
+        } catch (final InvalidKeySpecException e) {
+            // Netty reads RSA, DSA and EC keys only. An unencrypted PKCS#8 ML-DSA key is read with the JDK's ML-DSA key
+            // factory, which JDK 24 and later have.
+            final byte[] pkcs8 = unencryptedPkcs8(keyPath);
+            if (pkcs8 == null || !BouncyCastleJsse.isMlDsaPrivateKey(pkcs8)) {
+                throw e;
+            }
+            try {
+                return KeyFactory.getInstance(ML_DSA).generatePrivate(new PKCS8EncodedKeySpec(pkcs8));
+            } catch (final NoSuchAlgorithmException noMlDsa) {
+                throw new InvalidKeySpecException(
+                    "The ML-DSA private key in " + keyPath + " needs a JDK with ML-DSA support (JDK 24 or later)",
+                    noMlDsa
+                );
+            }
+        }
+    }
+
+    private static final String ML_DSA = "ML-DSA";
+
+    private static final String PKCS8_BEGIN = "-----BEGIN PRIVATE KEY-----";
+
+    private static final String PKCS8_END = "-----END PRIVATE KEY-----";
+
+    /** The DER bytes of the first unencrypted PKCS#8 block of a PEM file, or {@code null} if it has none. */
+    private static byte[] unencryptedPkcs8(final Path keyPath) throws IOException {
+        final String pem = Files.readString(keyPath, StandardCharsets.US_ASCII);
+        final int begin = pem.indexOf(PKCS8_BEGIN);
+        final int end = pem.indexOf(PKCS8_END);
+        if (begin < 0 || end < begin) {
+            return null;
+        }
+        try {
+            return Base64.getMimeDecoder().decode(pem.substring(begin + PKCS8_BEGIN.length(), end));
+        } catch (final IllegalArgumentException e) {
+            return null;
         }
     }
 

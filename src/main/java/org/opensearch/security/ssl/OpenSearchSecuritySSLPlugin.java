@@ -101,6 +101,7 @@ import static org.opensearch.security.ssl.util.SSLConfigConstants.SECURITY_SSL_A
 import static org.opensearch.security.ssl.util.SSLConfigConstants.SECURITY_SSL_AUX_ENABLED_CIPHERS;
 import static org.opensearch.security.ssl.util.SSLConfigConstants.SECURITY_SSL_AUX_ENABLED_GROUPS;
 import static org.opensearch.security.ssl.util.SSLConfigConstants.SECURITY_SSL_AUX_ENABLED_PROTOCOLS;
+import static org.opensearch.security.ssl.util.SSLConfigConstants.SECURITY_SSL_AUX_ENABLED_SIGNATURE_SCHEMES;
 import static org.opensearch.security.ssl.util.SSLConfigConstants.SECURITY_SSL_AUX_KEYSTORE_FILEPATH;
 import static org.opensearch.security.ssl.util.SSLConfigConstants.SECURITY_SSL_AUX_PEMCERT_FILEPATH;
 import static org.opensearch.security.ssl.util.SSLConfigConstants.SECURITY_SSL_AUX_PEMKEY_FILEPATH;
@@ -470,6 +471,22 @@ public class OpenSearchSecuritySSLPlugin extends Plugin implements SystemIndexPl
             )
         );// not filtered here
         settings.add(
+            Setting.listSetting(
+                SSLConfigConstants.SECURITY_SSL_HTTP_ENABLED_SIGNATURE_SCHEMES,
+                Collections.emptyList(),
+                Function.identity(),
+                Property.NodeScope
+            )
+        );// not filtered here
+        settings.add(
+            Setting.listSetting(
+                SSLConfigConstants.SECURITY_SSL_TRANSPORT_ENABLED_SIGNATURE_SCHEMES,
+                Collections.emptyList(),
+                Function.identity(),
+                Property.NodeScope
+            )
+        );// not filtered here
+        settings.add(
             Setting.boolSetting(
                 SSLConfigConstants.SECURITY_SSL_ENFORCE_CLASSICAL_FALLBACK,
                 SSLConfigConstants.SECURITY_SSL_ENFORCE_CLASSICAL_FALLBACK_DEFAULT,
@@ -653,6 +670,7 @@ public class OpenSearchSecuritySSLPlugin extends Plugin implements SystemIndexPl
                 SECURITY_SSL_AUX_ENABLED_CIPHERS,
                 SECURITY_SSL_AUX_ENABLED_PROTOCOLS,
                 SECURITY_SSL_AUX_ENABLED_GROUPS,
+                SECURITY_SSL_AUX_ENABLED_SIGNATURE_SCHEMES,
                 SECURITY_SSL_AUX_KEYSTORE_FILEPATH,
                 SECURITY_SSL_AUX_PEMKEY_FILEPATH,
                 SECURITY_SSL_AUX_PEMKEY_PASSWORD,

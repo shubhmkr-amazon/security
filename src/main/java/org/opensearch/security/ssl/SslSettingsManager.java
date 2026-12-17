@@ -15,6 +15,7 @@ import java.io.IOException;
 import java.nio.file.Path;
 import java.security.NoSuchAlgorithmException;
 import java.security.cert.CertificateException;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -167,12 +168,19 @@ public class SslSettingsManager {
         });
         final Map<CertType, SslContextHandler> built = contexts.build();
         built.forEach((certType, handler) -> {
+            LOGGER.info("TLS JSSE provider for {} layer : {}", certType.id(), handler.jsseProviderDescription());
             final var groups = handler.effectiveNamedGroups();
             LOGGER.info(
                 "Enabled TLS groups for {} layer : {}{}",
                 certType.id(),
                 groups,
                 handler.namedGroups().isEmpty() ? " (provider default)" : ""
+            );
+            LOGGER.info(
+                "Enabled TLS signature schemes for {} layer : {}{}",
+                certType.id(),
+                handler.effectiveSignatureSchemes(),
+                handler.signatureSchemes().isEmpty() ? " (provider default)" : ""
             );
         });
         return built;
@@ -243,7 +251,7 @@ public class SslSettingsManager {
         if (httpEnabled && !clientNode(settings)) {
             validateSettings(CertType.HTTP, settings, SECURITY_SSL_HTTP_ENABLED_DEFAULT);
             final var httpSslParameters = SslParameters.loader(CertType.HTTP, settings).load();
-            if (httpSslParameters.namedGroups().isSet()) {
+            if (setsTlsParameters(httpSslParameters)) {
                 requireTransportThatAppliesNamedGroups(
                     httpSslParameters,
                     settings,
@@ -253,10 +261,10 @@ public class SslSettingsManager {
                 // The same condition under which the security plugin and Netty4ModulePlugin add the HTTP/3 transport.
                 if (http3Available.getAsBoolean() && SETTING_HTTP_HTTP3_ENABLED.get(settings)) {
                     throw new OpenSearchException(
-                        httpSslParameters.namedGroups().settingKey()
+                        configuredTlsParameterKeys(httpSslParameters)
                             + " is not supported together with "
                             + SETTING_HTTP_HTTP3_ENABLED.getKey()
-                            + " yet: the HTTP/3 transport builds its own TLS context and would not apply the named groups"
+                            + " yet: the HTTP/3 transport builds its own TLS context and would not apply them"
                     );
                 }
             }
@@ -274,7 +282,7 @@ public class SslSettingsManager {
          */
         final Settings transportSettings = settings.getByPrefix(CertType.TRANSPORT.sslSettingPrefix());
         final SslParameters transportSslParameters = SslParameters.loader(CertType.TRANSPORT, settings).load();
-        if (transportSslParameters.namedGroups().isSet()) {
+        if (setsTlsParameters(transportSslParameters)) {
             requireTransportThatAppliesNamedGroups(
                 transportSslParameters,
                 settings,
@@ -333,16 +341,34 @@ public class SslSettingsManager {
         final String type = settings.get(typeKey);
         if (type != null && !supportedTypes.contains(type)) {
             throw new OpenSearchException(
-                sslParameters.namedGroups().settingKey()
+                configuredTlsParameterKeys(sslParameters)
                     + " is not supported with "
                     + typeKey
                     + " ["
                     + type
                     + "] yet: that transport is not known to create its TLS engines through the security plugin, and"
-                    + " transports such as reactor-netty4 build their own TLS context without the named groups. Supported: "
+                    + " transports such as reactor-netty4 build their own TLS context without the named groups and"
+                    + " signature schemes. Supported: "
                     + supportedTypes
             );
         }
+    }
+
+    /** Whether the layer sets {@code enabled_groups} or {@code enabled_signature_schemes}, which only the plugin's engines apply. */
+    private static boolean setsTlsParameters(final SslParameters sslParameters) {
+        return sslParameters.namedGroups().isSet() || sslParameters.signatureSchemes().isSet();
+    }
+
+    /** The keys of the layer's {@code enabled_groups} and {@code enabled_signature_schemes} settings that are set. */
+    private static String configuredTlsParameterKeys(final SslParameters sslParameters) {
+        final List<String> keys = new ArrayList<>();
+        if (sslParameters.namedGroups().isSet()) {
+            keys.add(sslParameters.namedGroups().settingKey());
+        }
+        if (sslParameters.signatureSchemes().isSet()) {
+            keys.add(sslParameters.signatureSchemes().settingKey());
+        }
+        return String.join(" and ", keys);
     }
 
     public void addSslConfigurationsChangeListener(final ResourceWatcherService resourceWatcherService) {

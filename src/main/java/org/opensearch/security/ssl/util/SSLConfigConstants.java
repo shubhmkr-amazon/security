@@ -84,6 +84,7 @@ public final class SSLConfigConstants {
     public static final String ENABLED_PROTOCOLS = "enabled_protocols";
     public static final String ENABLED_CIPHERS = "enabled_ciphers";
     public static final String ENABLED_GROUPS = "enabled_groups";
+    public static final String ENABLED_SIGNATURE_SCHEMES = "enabled_signature_schemes";
     public static final String PEM_KEY_PASSWORD = "pemkey_password";
 
     /**
@@ -99,6 +100,7 @@ public final class SSLConfigConstants {
     public static final String SECURITY_SSL_HTTP_ENABLED_CIPHERS = SSL_HTTP_PREFIX + ENABLED_CIPHERS;
     public static final String SECURITY_SSL_HTTP_ENABLED_PROTOCOLS = SSL_HTTP_PREFIX + ENABLED_PROTOCOLS;
     public static final String SECURITY_SSL_HTTP_ENABLED_GROUPS = SSL_HTTP_PREFIX + ENABLED_GROUPS;
+    public static final String SECURITY_SSL_HTTP_ENABLED_SIGNATURE_SCHEMES = SSL_HTTP_PREFIX + ENABLED_SIGNATURE_SCHEMES;
 
     // http keystore settings
     public static final String SECURITY_SSL_HTTP_KEYSTORE_TYPE = SSL_HTTP_PREFIX + KEYSTORE_TYPE;
@@ -171,6 +173,11 @@ public final class SSLConfigConstants {
         SSLConfigConstants.ENABLED_GROUPS,
         key -> Setting.listSetting(key, Collections.emptyList(), Function.identity(), Setting.Property.NodeScope)
     );
+    public static final Setting.AffixSetting<List<String>> SECURITY_SSL_AUX_ENABLED_SIGNATURE_SCHEMES = Setting.affixKeySetting(
+        SSLConfigConstants.SSL_AUX_PREFIX,
+        SSLConfigConstants.ENABLED_SIGNATURE_SCHEMES,
+        key -> Setting.listSetting(key, Collections.emptyList(), Function.identity(), Setting.Property.NodeScope)
+    );
     public static final Setting.AffixSetting<String> SECURITY_SSL_AUX_KEYSTORE_FILEPATH = Setting.affixKeySetting(
         SSLConfigConstants.SSL_AUX_PREFIX,
         SSLConfigConstants.KEYSTORE_FILEPATH,
@@ -232,6 +239,7 @@ public final class SSLConfigConstants {
     public static final String SECURITY_SSL_TRANSPORT_ENABLED_CIPHERS = SSL_TRANSPORT_PREFIX + ENABLED_CIPHERS;
     public static final String SECURITY_SSL_TRANSPORT_ENABLED_PROTOCOLS = SSL_TRANSPORT_PREFIX + ENABLED_PROTOCOLS;
     public static final String SECURITY_SSL_TRANSPORT_ENABLED_GROUPS = SSL_TRANSPORT_PREFIX + ENABLED_GROUPS;
+    public static final String SECURITY_SSL_TRANSPORT_ENABLED_SIGNATURE_SCHEMES = SSL_TRANSPORT_PREFIX + ENABLED_SIGNATURE_SCHEMES;
 
     // transport keystore settings
     public static final String SECURITY_SSL_TRANSPORT_KEYSTORE_TYPE = SSL_TRANSPORT_PREFIX + KEYSTORE_TYPE;

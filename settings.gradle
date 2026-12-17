@@ -36,3 +36,4 @@ project(":bwc-test").name = rootProject.name + "-bwc-test"
 
 
 include 'libs:opensaml'
+include 'libs:bouncycastle'

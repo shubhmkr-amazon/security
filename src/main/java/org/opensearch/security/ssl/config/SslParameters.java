@@ -16,6 +16,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
 import java.util.Set;
+import java.util.function.BooleanSupplier;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import javax.net.ssl.SSLContext;
@@ -36,6 +37,7 @@ import static org.opensearch.security.ssl.util.SSLConfigConstants.CLIENT_AUTH_MO
 import static org.opensearch.security.ssl.util.SSLConfigConstants.ENABLED_CIPHERS;
 import static org.opensearch.security.ssl.util.SSLConfigConstants.ENABLED_GROUPS;
 import static org.opensearch.security.ssl.util.SSLConfigConstants.ENABLED_PROTOCOLS;
+import static org.opensearch.security.ssl.util.SSLConfigConstants.ENABLED_SIGNATURE_SCHEMES;
 import static org.opensearch.security.ssl.util.SSLConfigConstants.ENFORCE_CERT_RELOAD_DN_VERIFICATION;
 import static org.opensearch.security.ssl.util.SSLConfigConstants.SECURITY_SSL_ENFORCE_CLASSICAL_FALLBACK;
 import static org.opensearch.security.ssl.util.SSLConfigConstants.SECURITY_SSL_ENFORCE_CLASSICAL_FALLBACK_DEFAULT;
@@ -53,6 +55,8 @@ public class SslParameters {
 
     private final NamedGroupsConfiguration namedGroups;
 
+    private final SignatureSchemesConfiguration signatureSchemes;
+
     private final boolean validateCertDNsOnReload;
 
     private SslParameters(
@@ -61,12 +65,14 @@ public class SslParameters {
         List<String> protocols,
         List<String> ciphers,
         NamedGroupsConfiguration namedGroups,
+        SignatureSchemesConfiguration signatureSchemes,
         boolean validateCertDNsOnReload
     ) {
         this.provider = provider;
         this.ciphers = ciphers;
         this.protocols = protocols;
         this.namedGroups = namedGroups;
+        this.signatureSchemes = signatureSchemes;
         this.clientAuth = clientAuth;
         this.validateCertDNsOnReload = validateCertDNsOnReload;
     }
@@ -95,6 +101,15 @@ public class SslParameters {
         return namedGroups;
     }
 
+    /**
+     * The layer's {@code enabled_signature_schemes}: the TLS signature schemes to set on its engines. They are checked
+     * against the layer's own SSL context with {@link SignatureSchemesConfiguration#resolve} once that is built. An
+     * ML-DSA scheme puts the layer on the BouncyCastle JSSE provider, see {@link BouncyCastleJsse}.
+     */
+    public SignatureSchemesConfiguration signatureSchemes() {
+        return signatureSchemes;
+    }
+
     public boolean shouldValidateNewCertDNs() {
         return validateCertDNsOnReload;
     }
@@ -107,16 +122,22 @@ public class SslParameters {
         return provider == that.provider
             && Objects.equals(ciphers, that.ciphers)
             && Objects.equals(protocols, that.protocols)
-            && Objects.equals(namedGroups, that.namedGroups);
+            && Objects.equals(namedGroups, that.namedGroups)
+            && Objects.equals(signatureSchemes, that.signatureSchemes);
     }
 
     @Override
     public int hashCode() {
-        return Objects.hash(provider, ciphers, protocols, namedGroups);
+        return Objects.hash(provider, ciphers, protocols, namedGroups, signatureSchemes);
     }
 
     public static Loader loader(final CertType certType, final Settings settings) {
-        return new Loader(certType, settings);
+        return new Loader(certType, settings, BouncyCastleJsse.FIPS_MODE);
+    }
+
+    /** A loader that takes FIPS mode from {@code fipsMode} instead of the environment; for tests. */
+    public static Loader loader(final CertType certType, final Settings settings, final BooleanSupplier fipsMode) {
+        return new Loader(certType, settings, fipsMode);
     }
 
     public static final class Loader {
@@ -125,9 +146,15 @@ public class SslParameters {
         private final CertType certType;
         private final Settings sslConfigSettings;
         private final boolean enforceClassicalFallback;
+        private final BooleanSupplier fipsMode;
 
         public Loader(final CertType certType, final Settings settings) {
+            this(certType, settings, BouncyCastleJsse.FIPS_MODE);
+        }
+
+        Loader(final CertType certType, final Settings settings, final BooleanSupplier fipsMode) {
             this.certType = certType;
+            this.fipsMode = fipsMode;
             this.sslConfigSettings = settings.getByPrefix(certType.sslSettingPrefix());
             this.enforceClassicalFallback = settings.getAsBoolean(
                 SECURITY_SSL_ENFORCE_CLASSICAL_FALLBACK,
@@ -192,6 +219,16 @@ public class SslParameters {
             if (ciphers.isEmpty()) {
                 throw new OpenSearchSecurityException("No valid cipher suites for " + certType.id() + " layer");
             }
+            final var signatureSchemes = SignatureSchemesConfiguration.parse(
+                certType.sslSettingPrefix() + ENABLED_SIGNATURE_SCHEMES,
+                sslConfigSettings.getAsList(ENABLED_SIGNATURE_SCHEMES, List.of()),
+                enforceClassicalFallback
+            );
+            if (signatureSchemes.usesMlDsa() && fipsMode.getAsBoolean()) {
+                throw BouncyCastleJsse.mlDsaUnavailableInFipsMode(
+                    signatureSchemes.settingKey() + " contains the ML-DSA signature schemes " + signatureSchemes.mlDsaSchemes()
+                );
+            }
             return new SslParameters(
                 provider,
                 clientAuth,
@@ -202,6 +239,7 @@ public class SslParameters {
                     sslConfigSettings.getAsList(ENABLED_GROUPS, List.of()),
                     enforceClassicalFallback
                 ),
+                signatureSchemes,
                 validateCertDNsOnReload(sslConfigSettings)
             );
         }

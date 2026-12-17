@@ -66,6 +66,26 @@ public sealed interface TrustStoreConfiguration {
         return buildTrustManagerFactory(trustStore);
     }
 
+    /**
+     * A BouncyCastle trust manager factory for a layer that runs on the BouncyCastle JSSE provider, see
+     * {@link BouncyCastleJsse#trustManagerFactory}, or {@code null} without trusted certificates, as
+     * {@link #createTrustManagerFactory(boolean, Set)} does.
+     */
+    default TrustManagerFactory createTrustManagerFactory(
+        boolean validateCertificates,
+        Set<X500Principal> issuerDns,
+        BouncyCastleJsse jsse
+    ) {
+        final var trustStore = createTrustStore();
+        if (trustStore == null) {
+            return null;
+        }
+        if (validateCertificates) {
+            KeyStoreUtils.validateKeyStoreCertificates(trustStore, issuerDns);
+        }
+        return jsse.trustManagerFactory(trustStore);
+    }
+
     default TrustManagerFactory buildTrustManagerFactory(final KeyStore keyStore) {
         try {
             final var trustManagerFactory = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm());

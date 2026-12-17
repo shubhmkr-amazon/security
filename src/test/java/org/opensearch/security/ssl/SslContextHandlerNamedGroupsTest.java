@@ -263,7 +263,7 @@ public class SslContextHandlerNamedGroupsTest {
     }
 
     /** Runs a TLS handshake between two engines in memory; throws the SSLException of a failed handshake. */
-    private static void handshake(final SSLEngine server, final SSLEngine client) throws SSLException {
+    static void handshake(final SSLEngine server, final SSLEngine client) throws SSLException {
         final int packetSize = Math.max(server.getSession().getPacketBufferSize(), client.getSession().getPacketBufferSize());
         final int appSize = Math.max(server.getSession().getApplicationBufferSize(), client.getSession().getApplicationBufferSize());
         final ByteBuffer empty = ByteBuffer.allocate(0);

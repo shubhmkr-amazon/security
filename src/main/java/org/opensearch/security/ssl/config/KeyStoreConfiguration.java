@@ -69,6 +69,18 @@ public sealed interface KeyStoreConfiguration {
         return buildKeyManagerFactory(keyStore.v1(), keyStore.v2());
     }
 
+    /**
+     * A BouncyCastle key manager factory for a layer that runs on the BouncyCastle JSSE provider, see
+     * {@link BouncyCastleJsse#keyManagerFactory}.
+     */
+    default KeyManagerFactory createKeyManagerFactory(boolean validateCertificates, BouncyCastleJsse jsse) {
+        final var keyStore = createKeyStore();
+        if (validateCertificates) {
+            KeyStoreUtils.validateKeyStoreCertificates(keyStore.v1());
+        }
+        return jsse.keyManagerFactory(keyStore.v1(), keyStore.v2().chars());
+    }
+
     default Set<X500Principal> getIssuerDns() {
         return loadCertificates().stream()
             .map(Certificate::x509Certificate)

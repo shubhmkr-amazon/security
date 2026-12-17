@@ -32,6 +32,7 @@ import org.apache.logging.log4j.Logger;
 import org.opensearch.OpenSearchSecurityException;
 import org.opensearch.security.ssl.config.Certificate;
 import org.opensearch.security.ssl.config.NamedGroupsConfiguration;
+import org.opensearch.security.ssl.config.SignatureSchemesConfiguration;
 import org.opensearch.security.ssl.config.SslParameters;
 import org.opensearch.transport.NettyAllocator;
 
@@ -59,6 +60,9 @@ public class SslContextHandler {
     // The layer's enabled_groups as checked against its own SSL context; empty keeps the provider default.
     private final List<String> namedGroups;
 
+    // The layer's enabled_signature_schemes as checked against its own SSL context; empty keeps the provider default.
+    private final List<String> signatureSchemes;
+
     public SslContextHandler(final SslConfiguration sslConfiguration) {
         this(sslConfiguration, false);
     }
@@ -68,6 +72,25 @@ public class SslContextHandler {
         setContext(client ? sslConfiguration.buildClientSslContext(true) : sslConfiguration.buildServerSslContext(true));
         this.loadedCertificates = List.copyOf(sslConfiguration.certificates());
         this.namedGroups = resolveNamedGroups();
+        this.signatureSchemes = resolveSignatureSchemes();
+    }
+
+    private List<String> resolveSignatureSchemes() {
+        final SslParameters sslParameters = sslConfiguration.sslParameters();
+        final SignatureSchemesConfiguration configuration = sslParameters.signatureSchemes();
+        if (!configuration.isSet()) {
+            return List.of();
+        }
+        if (!(sslContext instanceof JdkSslContext)) {
+            throw new OpenSearchSecurityException(
+                configuration.settingKey() + " requires the JDK SSL provider, but the layer uses " + sslContext.getClass().getName()
+            );
+        }
+        return configuration.resolve(
+            ((JdkSslContext) sslContext).context(),
+            sslParameters.allowedProtocols(),
+            sslParameters.allowedCiphers()
+        );
     }
 
     private List<String> resolveNamedGroups() {
@@ -106,8 +129,42 @@ public class SslContextHandler {
         return providerDefault == null ? List.of() : List.of(providerDefault);
     }
 
+    /**
+     * The TLS signature schemes set on the layer's engines, or an empty list when {@code enabled_signature_schemes} is not
+     * set and the engines keep the provider default.
+     */
+    public List<String> signatureSchemes() {
+        return signatureSchemes;
+    }
+
+    /** The signature schemes the layer's engines offer: {@link #signatureSchemes()}, or the provider default if it reports one. */
+    public List<String> effectiveSignatureSchemes() {
+        if (!signatureSchemes.isEmpty()) {
+            return signatureSchemes;
+        }
+        final String[] providerDefault = createSSLEngine().getSSLParameters().getSignatureSchemes();
+        return providerDefault == null ? List.of() : List.of(providerDefault);
+    }
+
+    /** The name of the JSSE provider the layer's engines come from, for example SunJSSE or BCJSSE. */
+    public String jsseProviderName() {
+        return sslContext instanceof JdkSslContext ? ((JdkSslContext) sslContext).context().getProvider().getName() : "n/a";
+    }
+
+    /**
+     * The name and description of the JSSE provider, which tell the plugin's relocated BouncyCastle JSSE provider apart from
+     * the BouncyCastle FIPS JSSE provider of FIPS mode: both are named BCJSSE.
+     */
+    public String jsseProviderDescription() {
+        if (!(sslContext instanceof JdkSslContext)) {
+            return "n/a";
+        }
+        final var provider = ((JdkSslContext) sslContext).context().getProvider();
+        return provider.getName() + " (" + provider.getInfo() + ", " + provider.getClass().getName() + ")";
+    }
+
     public SSLEngine createSSLEngine() {
-        return applyNamedGroups(sslContext.newEngine(NettyAllocator.getAllocator()));
+        return applyTlsParameters(sslContext.newEngine(NettyAllocator.getAllocator()));
     }
 
     /**
@@ -132,16 +189,16 @@ public class SslContextHandler {
             }
             sslEngine.setSSLParameters(sslParams);
         }
-        return applyNamedGroups(sslEngine);
+        return applyTlsParameters(sslEngine);
     }
 
     /**
-     * Sets the layer's {@code enabled_groups} on the engine. It reads the engine's parameters and writes them back with
-     * the groups, so the protocols, cipher suites and ALPN settings already on the engine stay as they are. Without
-     * {@code enabled_groups} the engine is left unchanged.
+     * Sets the layer's {@code enabled_groups} and {@code enabled_signature_schemes} on the engine. It reads the engine's
+     * parameters and writes them back with the groups and schemes, so the protocols, cipher suites and ALPN settings
+     * already on the engine stay as they are. Without either setting the engine is left unchanged.
      */
-    private SSLEngine applyNamedGroups(final SSLEngine engine) {
-        return NamedGroupsSSLContext.applyNamedGroups(engine, namedGroups);
+    private SSLEngine applyTlsParameters(final SSLEngine engine) {
+        return TlsParametersSSLContext.apply(engine, namedGroups, signatureSchemes);
     }
 
     public SslConfiguration sslConfiguration() {
@@ -158,8 +215,10 @@ public class SslContextHandler {
     public SSLContext tryFetchSSLContext() {
         if (sslContext instanceof JdkSslContext) {
             final SSLContext context = ((JdkSslContext) sslContext).context();
-            // Consumers such as auxiliary transports create their engines from this context, so it applies the groups.
-            return namedGroups.isEmpty() ? context : new NamedGroupsSSLContext(context, namedGroups);
+            // Consumers such as auxiliary transports create their engines from this context, so it applies the groups and schemes.
+            return namedGroups.isEmpty() && signatureSchemes.isEmpty()
+                ? context
+                : new TlsParametersSSLContext(context, namedGroups, signatureSchemes);
         }
         return null;
     }

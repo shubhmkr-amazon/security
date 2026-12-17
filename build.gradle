@@ -783,6 +783,8 @@ dependencies {
     //OpenSAML
     runtimeOnly "io.dropwizard.metrics:metrics-core:4.2.40"
     implementation project(path: ':libs:opensaml', configuration: 'shadow')
+    // Non-FIPS BouncyCastle relocated into org.opensearch.security.shaded.bouncycastle, for TLS layers that use ML-DSA.
+    implementation project(path: ':libs:bouncycastle', configuration: 'shadow')
 
     implementation "com.nulab-inc:zxcvbn:1.9.0"
 
